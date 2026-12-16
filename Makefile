@@ -4,24 +4,15 @@ ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment")
 endif
 
-include $(DEVKITPRO)/devkitARM/base_rules
+TARGET := Telegram2DS
+BUILD := build
+SOURCES := source
+DATA := assets
+INCLUDES :=
 
-TARGET      := Telegram2DS
-BUILD       := build
-SOURCES     := source
-DATA        := assets
-INCLUDES    :=
-
-APP_TITLE       := Telegram 2DS
+APP_TITLE := Telegram 2DS
 APP_DESCRIPTION := Telegram client interface prototype
-APP_AUTHOR      := mathieulosiaux-lab
+APP_AUTHOR := mathieulosiaux-lab
 
-ARCH       := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CFLAGS     := -g -Wall -O2 -mword-relocations -ffunction-sections
-CFLAGS     += $(ARCH) $(INCLUDE) -D__3DS__
-CXXFLAGS   := $(CFLAGS) -fno-rtti -fno-exceptions
-ASFLAGS    := -g $(ARCH)
-LDFLAGS    := -specs=3dsx.specs -g $(ARCH) -Wl,--gc-sections
-LIBS       := -lctru
-
-include $(DEVKITPRO)/devkitARM/3ds_rules
+# Use the standard libctru build rules for 3DS homebrew.
+include $(DEVKITPRO)/libctru/default_makefiles
