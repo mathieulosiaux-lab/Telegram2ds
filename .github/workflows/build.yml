@@ -25,13 +25,13 @@ jobs:
           import json
           from pathlib import Path
           pem = Path("ca_bundle.pem").read_text(encoding="ascii")
-          Path("source/ca_bundle.inc").write_text(json.dumps(pem) + "\\n", encoding="ascii")
+          Path("source/ca_bundle.inc").write_text(json.dumps(pem) + "\n", encoding="ascii")
           Path("source/ca_bundle.h").write_text(
-              "#ifndef TELEGRAM2DS_CA_BUNDLE_H\\n"
-              "#define TELEGRAM2DS_CA_BUNDLE_H\\n"
-              "static const unsigned char telegram2ds_ca_bundle[] =\\n"
-              "#include \\"ca_bundle.inc\\"\\n"
-              ";\\n#endif\\n",
+              "#ifndef TELEGRAM2DS_CA_BUNDLE_H\n"
+              "#define TELEGRAM2DS_CA_BUNDLE_H\n"
+              "static const unsigned char telegram2ds_ca_bundle[] =\n"
+              "#include \"ca_bundle.inc\"\n"
+              ";\n#endif\n",
               encoding="ascii"
           )
           PY
