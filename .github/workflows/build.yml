@@ -65,7 +65,7 @@ jobs:
               "#endif",
               ""
           ]
-          Path("source/telegram_api_config.h").write_text("\\n".join(lines), encoding="ascii")
+          Path("source/telegram_api_config.h").write_text("\n".join(lines), encoding="ascii")
           if not api_id or not api_hash:
               print("Telegram API credentials are not configured; login remains disabled.")
           PY
