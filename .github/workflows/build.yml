@@ -19,7 +19,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dkp-pacman -Sy --noconfirm 3ds-mbedtls
           curl -L --fail --retry 3 https://curl.se/ca/cacert.pem -o ca_bundle.pem
           python3 - <<'PY'
           import json
