@@ -33,6 +33,7 @@ jobs:
           test -s Telegram2DS.3dsx
           test -s Telegram2DS.elf
           test -s Telegram2DS.smdh
+          test -s cia.rsf
 
       - name: Package installable CIA
         shell: bash
@@ -40,7 +41,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp Telegram2DS.3dsx dist/
-          makerom -f cia -o dist/Telegram2DS.cia -target t -elf Telegram2DS.elf -icon Telegram2DS.smdh -desc app:4
+          makerom -f cia -o dist/Telegram2DS.cia -rsf cia.rsf -target t -elf Telegram2DS.elf -icon Telegram2DS.smdh -desc app:4
           test -s dist/Telegram2DS.cia
 
       - name: Upload 3DSX and CIA
