@@ -1,0 +1,32 @@
+name: Build Telegram2DS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build 3DSX
+        shell: bash
+        run: |
+          set -euo pipefail
+          make
+          test -f Telegram2DS.3dsx
+          mkdir -p dist
+          cp Telegram2DS.3dsx dist/
+
+      - name: Upload homebrew build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Telegram2DS-3DSX
+          path: dist/Telegram2DS.3dsx
+          if-no-files-found: error
