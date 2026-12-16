@@ -4,7 +4,6 @@
 #include <3ds.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -111,7 +110,6 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
     mbedtls_ctr_drbg_context rng;
     const char *personalization = "Telegram2DS req_pq_multi";
     struct sockaddr_in address;
-    struct timeval timeout;
     uint8_t request[40];
     uint8_t response[RESPONSE_CAPACITY];
     uint8_t nonce[16];
@@ -151,11 +149,6 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
         snprintf(status, status_capacity, "Creation socket MTProto impossible");
         goto cleanup;
     }
-    timeout.tv_sec = 15;
-    timeout.tv_usec = 0;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-
     memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
     address.sin_port = htons(TG_DC_PORT);
