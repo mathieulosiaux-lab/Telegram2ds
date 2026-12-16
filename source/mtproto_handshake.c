@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
@@ -114,7 +115,7 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
     uint8_t request[48];
     uint8_t response[RESPONSE_CAPACITY];
     uint8_t nonce[16];
-    uint8_t random_id[8];
+    uint64_t message_id;
     size_t response_length = 0;
     int fd = -1;
     int ret = -1;
@@ -132,22 +133,15 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
         snprintf(status, status_capacity, "Generateur aleatoire indisponible");
         goto cleanup;
     }
-    if (mbedtls_ctr_drbg_random(&rng, nonce, sizeof(nonce)) != 0 ||
-        mbedtls_ctr_drbg_random(&rng, random_id, sizeof(random_id)) != 0) {
+    if (mbedtls_ctr_drbg_random(&rng, nonce, sizeof(nonce)) != 0) {
         snprintf(status, status_capacity, "Generation du nonce impossible");
         goto cleanup;
     }
 
     memset(request, 0, sizeof(request));
     /* auth_key_id remains zero for the initial unencrypted handshake. */
-    put_u64_le(request + 8, ((uint64_t)random_id[0] |
-                 ((uint64_t)random_id[1] << 8) |
-                 ((uint64_t)random_id[2] << 16) |
-                 ((uint64_t)random_id[3] << 24) |
-                 ((uint64_t)random_id[4] << 32) |
-                 ((uint64_t)random_id[5] << 40) |
-                 ((uint64_t)random_id[6] << 48) |
-                 ((uint64_t)random_id[7] << 56)) & ~((uint64_t)3));
+    message_id = ((uint64_t)time(NULL) << 32) & ~((uint64_t)3);
+    put_u64_le(request + 8, message_id);
     put_u32_le(request + 16, 28);
     put_u32_le(request + 20, REQ_PQ_MULTI);
     memcpy(request + 24, nonce, sizeof(nonce));
