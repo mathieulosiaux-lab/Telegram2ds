@@ -106,8 +106,6 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
 
 int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
 {
-    static u32 soc_buffer[256 * 1024 / sizeof(u32)] __attribute__((aligned(0x1000)));
-    static int soc_ready = 0;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context rng;
     const char *personalization = "Telegram2DS req_pq_multi";
@@ -124,15 +122,6 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
 
     if (!status || status_capacity == 0) return -1;
     snprintf(status, status_capacity, "Initialisation MTProto...");
-
-    if (!soc_ready) {
-        Result sr = socInit(soc_buffer, sizeof(soc_buffer));
-        if (R_FAILED(sr)) {
-            snprintf(status, status_capacity, "Wi-Fi indisponible (0x%08lX)", (unsigned long)sr);
-            return -1;
-        }
-        soc_ready = 1;
-    }
 
     mbedtls_entropy_init(&entropy);
     mbedtls_ctr_drbg_init(&rng);
