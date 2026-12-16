@@ -16,6 +16,7 @@
 
 #include "telegram_client.h"
 #include "ca_bundle.h"
+#include "telegram_api_config.h"
 
 #define SOC_BUFFER_SIZE (1 * 1024 * 1024)
 
@@ -180,6 +181,11 @@ void tg_client_shutdown(void)
         socExit();
         soc_initialized = 0;
     }
+}
+
+int tg_api_is_configured(void)
+{
+    return TG_API_ID > 0 && TG_API_HASH[0] != '\0';
 }
 
 const char *tg_client_status_text(void)
