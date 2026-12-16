@@ -40,6 +40,35 @@ jobs:
           )
           PY
 
+      - name: Generate private Telegram API configuration
+        shell: bash
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          api_id = os.environ.get("TELEGRAM_API_ID", "").strip()
+          api_hash = os.environ.get("TELEGRAM_API_HASH", "").strip()
+          if api_id and not api_id.isdigit():
+              raise SystemExit("TELEGRAM_API_ID must contain digits only")
+          if api_hash and (len(api_hash) != 32 or any(c not in "0123456789abcdefABCDEF" for c in api_hash)):
+              raise SystemExit("TELEGRAM_API_HASH must be a 32-character hexadecimal value")
+          api_id_value = api_id if api_id else "0"
+          header = (
+              "#ifndef TELEGRAM2DS_API_CONFIG_H\\n"
+              "#define TELEGRAM2DS_API_CONFIG_H\\n"
+              f"#define TG_API_ID {api_id_value}\\n"
+              f'#define TG_API_HASH "{api_hash}"\\n'
+              "#endif\\n"
+          )
+          Path("source/telegram_api_config.h").write_text(header, encoding="ascii")
+          if not api_id or not api_hash:
+              print("Telegram API credentials are not configured; login remains disabled.")
+          PY
+
       - name: Install CIA packaging tool
         shell: bash
         run: |
