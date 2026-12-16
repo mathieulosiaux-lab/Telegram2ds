@@ -76,6 +76,7 @@ int main(int argc, char **argv)
 
     login_screen_t screen = LOGIN_PHONE;
     char notice[100] = "Interface de connexion (prototype)";
+    mtproto_res_pq_t last_res_pq;
     bool running = true;
 
     while (aptMainLoop() && running)
@@ -95,7 +96,7 @@ int main(int argc, char **argv)
         {
             if (keys & KEY_Y)
             {
-                mtproto_req_pq_multi(notice, sizeof(notice));
+                mtproto_req_pq_multi(notice, sizeof(notice), &last_res_pq);
             }
             if (keys & KEY_A)
                 edit_text("Numero +33123456789", phone_number, sizeof(phone_number), false);
