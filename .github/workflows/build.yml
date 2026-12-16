@@ -15,6 +15,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install mbedTLS and prepare CA bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          dkp-pacman -Sy --noconfirm 3ds-mbedtls
+          curl -L --fail --retry 3 https://curl.se/ca/cacert.pem -o ca_bundle.pem
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          pem = Path("ca_bundle.pem").read_text(encoding="ascii")
+          Path("source/ca_bundle.inc").write_text(json.dumps(pem) + "\\n", encoding="ascii")
+          Path("source/ca_bundle.h").write_text(
+              "#ifndef TELEGRAM2DS_CA_BUNDLE_H\\n"
+              "#define TELEGRAM2DS_CA_BUNDLE_H\\n"
+              "static const unsigned char telegram2ds_ca_bundle[] =\\n"
+              "#include \\"ca_bundle.inc\\"\\n"
+              ";\\n#endif\\n",
+              encoding="ascii"
+          )
+          PY
+
       - name: Install CIA packaging tool
         shell: bash
         run: |
