@@ -102,7 +102,7 @@ static uint64_t pollard_rho(uint64_t n)
 
 static int parse_res_pq(const uint8_t *packet, size_t length,
                         const uint8_t nonce[16], char *status,
-                        unsigned long status_capacity)
+                        unsigned long status_capacity, mtproto_res_pq_t *result)
 {
     const uint8_t *body;
     size_t body_length, pos, pq_length, i;
@@ -159,6 +159,14 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
     }
 
     pq_value = read_be_u64(body + pos, pq_length);
+    if (result) {
+        memcpy(result->nonce, nonce, 16);
+        memcpy(result->server_nonce, body + 20, 16);
+        memset(result->pq_bytes, 0, sizeof(result->pq_bytes));
+        memcpy(result->pq_bytes + (8 - pq_length), body + pos, pq_length);
+        result->pq_length = (unsigned long)pq_length;
+        result->pq_value = pq_value;
+    }
     pos += pq_length;
     /* TL bytes are padded to a four-byte boundary. */
     if (pq_prefix < 254) pos += (4 - ((1 + pq_length) & 3)) & 3;
@@ -184,8 +192,9 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
         unsigned j;
         for (j = 0; j < 8; ++j)
             fingerprint |= (uint64_t)body[pos + i * 8 + j] << (j * 8);
-        (void)fingerprint;
+        if (result) result->rsa_fingerprints[i] = fingerprint;
     }
+    if (result) result->rsa_fingerprint_count = (unsigned long)fingerprint_count;
 
     if (pq_value < 4) {
         snprintf(status, status_capacity, "Valeur pq invalide");
@@ -204,6 +213,7 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
         factor_b = swap;
     }
 
+    if (result) { result->p = factor_a; result->q = factor_b; }
     snprintf(status, status_capacity,
              "resPQ OK ; pq=%lu octets ; %lu fingerprints ; p et q factorises",
              (unsigned long)pq_length, (unsigned long)fingerprint_count);
@@ -211,7 +221,8 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
     return 0;
 }
 
-int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
+int mtproto_req_pq_multi(char *status, unsigned long status_capacity,
+                         mtproto_res_pq_t *result)
 {
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context rng;
@@ -226,7 +237,8 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
     int ret = -1;
     int r;
 
-    if (!status || status_capacity == 0) return -1;
+    if (!status || status_capacity == 0 || !result) return -1;
+    memset(result, 0, sizeof(*result));
     snprintf(status, status_capacity, "Initialisation MTProto...");
 
     mbedtls_entropy_init(&entropy);
@@ -275,7 +287,7 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
         goto cleanup;
     }
 
-    ret = parse_res_pq(response, response_length, nonce, status, status_capacity);
+    ret = parse_res_pq(response, response_length, nonce, status, status_capacity, result);
 
 cleanup:
     if (fd >= 0) close(fd);
