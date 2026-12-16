@@ -6,6 +6,7 @@
 #include <netdb.h>
 #include <unistd.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "telegram_client.h"
 
@@ -15,7 +16,14 @@ static u32 soc_buffer[SOC_BUFFER_SIZE / sizeof(u32)]
     __attribute__((aligned(0x1000)));
 static int soc_initialized = 0;
 static int sslc_initialized = 0;
-static char status_text[112] = "Reseau : pas encore teste";
+static char status_text[160] = "Reseau : pas encore teste";
+
+static void set_tls_error(const char *stage, Result result, int internal)
+{
+    snprintf(status_text, sizeof(status_text),
+             "%s (Result=0x%08lX, interne=%d)",
+             stage, (unsigned long)result, internal);
+}
 
 tg_status_t tg_client_init(void)
 {
@@ -24,6 +32,8 @@ tg_status_t tg_client_init(void)
     sslcContext tls_context;
     u32 root_chain = 0;
     int sock = -1;
+    int tls_internal = 0;
+    int roots_added = 0;
     Result result;
     tg_status_t status = TG_STATUS_TLS_HANDSHAKE_FAILED;
 
@@ -34,7 +44,7 @@ tg_status_t tg_client_init(void)
         result = socInit(soc_buffer, sizeof(soc_buffer));
         if (R_FAILED(result))
         {
-            strcpy(status_text, "Erreur : initialisation Wi-Fi impossible");
+            set_tls_error("Initialisation Wi-Fi impossible", result, 0);
             return TG_STATUS_NETWORK_INIT_FAILED;
         }
         soc_initialized = 1;
@@ -43,14 +53,14 @@ tg_status_t tg_client_init(void)
     host = gethostbyname("telegram.org");
     if (host == NULL || host->h_addr_list == NULL || host->h_addr_list[0] == NULL)
     {
-        strcpy(status_text, "Erreur : DNS telegram.org inaccessible");
+        strcpy(status_text, "DNS telegram.org inaccessible");
         return TG_STATUS_DNS_FAILED;
     }
 
     sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0)
     {
-        strcpy(status_text, "Erreur : creation socket impossible");
+        strcpy(status_text, "Creation socket impossible");
         return TG_STATUS_TCP_FAILED;
     }
 
@@ -61,7 +71,7 @@ tg_status_t tg_client_init(void)
 
     if (connect(sock, (struct sockaddr *)&address, sizeof(address)) < 0)
     {
-        strcpy(status_text, "Erreur : connexion TCP a telegram.org refusee");
+        strcpy(status_text, "Connexion TCP a telegram.org refusee");
         status = TG_STATUS_TCP_FAILED;
         goto cleanup;
     }
@@ -71,7 +81,7 @@ tg_status_t tg_client_init(void)
         result = sslcInit(0);
         if (R_FAILED(result))
         {
-            strcpy(status_text, "Erreur : initialisation du service TLS");
+            set_tls_error("Initialisation du service TLS impossible", result, 0);
             status = TG_STATUS_TLS_INIT_FAILED;
             goto cleanup;
         }
@@ -81,23 +91,25 @@ tg_status_t tg_client_init(void)
     result = sslcCreateRootCertChain(&root_chain);
     if (R_FAILED(result))
     {
-        strcpy(status_text, "Erreur : creation du magasin de certificats");
+        set_tls_error("Creation du magasin de certificats impossible", result, 0);
         status = TG_STATUS_TLS_CERT_FAILED;
         goto cleanup;
     }
 
-    /* Add Nintendo OS-provided public root certificates. Verification stays enabled. */
-    result = sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_DigiCert_EV, NULL);
-    if (R_SUCCEEDED(result))
-        result = sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_COMODO, NULL);
-    if (R_SUCCEEDED(result))
-        result = sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_USERTrust, NULL);
-    if (R_SUCCEEDED(result))
-        result = sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_CyberTrust, NULL);
+    /*
+     * Console root certificates vary by system version. Try each known
+     * built-in root independently; do not fail just because one is absent.
+     * Certificate verification remains enabled.
+     */
+    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_DigiCert_EV, NULL))) roots_added++;
+    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_COMODO, NULL))) roots_added++;
+    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_USERTrust, NULL))) roots_added++;
+    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_CyberTrust, NULL))) roots_added++;
+    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_AddTrust_External_CA, NULL))) roots_added++;
 
-    if (R_FAILED(result))
+    if (roots_added == 0)
     {
-        strcpy(status_text, "Erreur : certificats racines indisponibles");
+        strcpy(status_text, "Aucun certificat racine compatible sur la console");
         status = TG_STATUS_TLS_CERT_FAILED;
         goto cleanup;
     }
@@ -105,7 +117,7 @@ tg_status_t tg_client_init(void)
     result = sslcCreateContext(&tls_context, sock, SSLCOPT_Default, "telegram.org");
     if (R_FAILED(result))
     {
-        strcpy(status_text, "Erreur : creation du contexte TLS");
+        set_tls_error("Creation du contexte TLS impossible", result, 0);
         status = TG_STATUS_TLS_INIT_FAILED;
         goto cleanup;
     }
@@ -113,15 +125,15 @@ tg_status_t tg_client_init(void)
     result = sslcContextSetRootCertChain(&tls_context, root_chain);
     if (R_FAILED(result))
     {
-        strcpy(status_text, "Erreur : configuration des certificats TLS");
+        set_tls_error("Configuration des certificats TLS impossible", result, 0);
         status = TG_STATUS_TLS_CERT_FAILED;
         goto cleanup_tls_context;
     }
 
-    result = sslcStartConnection(&tls_context, NULL, NULL);
+    result = sslcStartConnection(&tls_context, &tls_internal, NULL);
     if (R_FAILED(result))
     {
-        strcpy(status_text, "Echec TLS : certificat ou protocole refuse");
+        set_tls_error("Negociation TLS refusee", result, tls_internal);
         status = TG_STATUS_TLS_HANDSHAKE_FAILED;
         goto cleanup_tls_context;
     }
