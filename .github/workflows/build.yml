@@ -15,23 +15,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install CIA packaging tools
+      - name: Install CIA packaging tool
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v makerom >/dev/null 2>&1; then
-            pacman -S --noconfirm 3ds-dev
-          fi
-          command -v makerom
+          curl -L --fail --retry 3 -o makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
+          unzip -o makerom.zip
+          chmod +x makerom
+          install -m 755 makerom /usr/local/bin/makerom
+          makerom --help
 
       - name: Build 3DSX and ELF
         shell: bash
         run: |
           set -euo pipefail
           make
-          test -f Telegram2DS.3dsx
-          test -f Telegram2DS.elf
-          test -f Telegram2DS.smdh
+          test -s Telegram2DS.3dsx
+          test -s Telegram2DS.elf
+          test -s Telegram2DS.smdh
 
       - name: Package installable CIA
         shell: bash
