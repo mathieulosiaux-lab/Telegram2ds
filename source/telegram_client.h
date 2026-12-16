@@ -18,5 +18,6 @@ typedef enum
 tg_status_t tg_client_init(void);
 void tg_client_shutdown(void);
 const char *tg_client_status_text(void);
+int tg_api_is_configured(void);
 
 #endif
