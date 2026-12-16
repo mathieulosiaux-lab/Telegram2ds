@@ -57,14 +57,15 @@ jobs:
           if api_hash and (len(api_hash) != 32 or any(c not in "0123456789abcdefABCDEF" for c in api_hash)):
               raise SystemExit("TELEGRAM_API_HASH must be a 32-character hexadecimal value")
           api_id_value = api_id if api_id else "0"
-          header = (
-              "#ifndef TELEGRAM2DS_API_CONFIG_H\\n"
-              "#define TELEGRAM2DS_API_CONFIG_H\\n"
-              f"#define TG_API_ID {api_id_value}\\n"
-              f'#define TG_API_HASH "{api_hash}"\\n'
-              "#endif\\n"
-          )
-          Path("source/telegram_api_config.h").write_text(header, encoding="ascii")
+          lines = [
+              "#ifndef TELEGRAM2DS_API_CONFIG_H",
+              "#define TELEGRAM2DS_API_CONFIG_H",
+              f"#define TG_API_ID {api_id_value}",
+              f'#define TG_API_HASH "{api_hash}"',
+              "#endif",
+              ""
+          ]
+          Path("source/telegram_api_config.h").write_text("\\n".join(lines), encoding="ascii")
           if not api_id or not api_hash:
               print("Telegram API credentials are not configured; login remains disabled.")
           PY
