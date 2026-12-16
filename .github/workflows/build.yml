@@ -23,8 +23,13 @@ jobs:
           curl -L --fail --retry 3 https://curl.se/ca/cacert.pem -o ca_bundle.pem
           python3 - <<'PY'
           import json
+          import re
           from pathlib import Path
-          pem = Path("ca_bundle.pem").read_text(encoding="ascii")
+          raw = Path("ca_bundle.pem").read_text(encoding="utf-8", errors="ignore")
+          certs = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", raw, re.S)
+          if not certs:
+              raise SystemExit("No PEM certificates found in CA bundle")
+          pem = "\n".join(certs) + "\n"
           Path("source/ca_bundle.inc").write_text(json.dumps(pem) + "\n", encoding="ascii")
           Path("source/ca_bundle.h").write_text(
               "#ifndef TELEGRAM2DS_CA_BUNDLE_H\n"
