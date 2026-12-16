@@ -1,0 +1,20 @@
+BasicInfo:
+  Title: "Telegram 2DS"
+  ProductCode: "CTR-P-T2DS"
+  ContentType: Application
+  Logo: Homebrew
+
+TitleInfo:
+  Category: Application
+  UniqueId: 0x0F2D2
+
+Option:
+  UseOnSD: true
+  FreeProductCode: true
+  EnableCrypt: false
+  EnableCompress: true
+
+SystemControlInfo:
+  SaveDataSize: 0KB
+  RemasterVersion: 0
+  StackSize: 0x40000
