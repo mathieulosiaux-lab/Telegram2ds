@@ -15,18 +15,38 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build 3DSX
+      - name: Install CIA packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v makerom >/dev/null 2>&1; then
+            pacman -S --noconfirm 3ds-dev
+          fi
+          command -v makerom
+
+      - name: Build 3DSX and ELF
         shell: bash
         run: |
           set -euo pipefail
           make
           test -f Telegram2DS.3dsx
+          test -f Telegram2DS.elf
+          test -f Telegram2DS.smdh
+
+      - name: Package installable CIA
+        shell: bash
+        run: |
+          set -euo pipefail
           mkdir -p dist
           cp Telegram2DS.3dsx dist/
+          makerom -f cia -o dist/Telegram2DS.cia -target t -exefslogo -elf Telegram2DS.elf -icon Telegram2DS.smdh -desc app:4
+          test -s dist/Telegram2DS.cia
 
-      - name: Upload homebrew build
+      - name: Upload 3DSX and CIA
         uses: actions/upload-artifact@v4
         with:
-          name: Telegram2DS-3DSX
-          path: dist/Telegram2DS.3dsx
+          name: Telegram2DS-homebrew
+          path: |
+            dist/Telegram2DS.3dsx
+            dist/Telegram2DS.cia
           if-no-files-found: error
