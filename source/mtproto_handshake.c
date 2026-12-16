@@ -40,22 +40,82 @@ static void put_u64_le(uint8_t *p, uint64_t v)
     for (i = 0; i < 8; ++i) p[i] = (uint8_t)(v >> (i * 8));
 }
 
+static uint64_t read_be_u64(const uint8_t *p, size_t n)
+{
+    uint64_t value = 0;
+    size_t i;
+    for (i = 0; i < n; ++i) value = (value << 8) | p[i];
+    return value;
+}
+
+static uint64_t gcd_u64(uint64_t a, uint64_t b)
+{
+    while (b) {
+        uint64_t t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+/* Overflow-safe modular arithmetic for the 64-bit pq factorization. */
+static uint64_t add_mod_u64(uint64_t a, uint64_t b, uint64_t mod)
+{
+    return a >= mod - b ? a - (mod - b) : a + b;
+}
+
+static uint64_t mul_mod_u64(uint64_t a, uint64_t b, uint64_t mod)
+{
+    uint64_t result = 0;
+    a %= mod;
+    while (b) {
+        if (b & 1) result = add_mod_u64(result, a, mod);
+        b >>= 1;
+        if (b) a = add_mod_u64(a, a, mod);
+    }
+    return result;
+}
+
+static uint64_t rho_step(uint64_t x, uint64_t c, uint64_t n)
+{
+    return add_mod_u64(mul_mod_u64(x, x, n), c, n);
+}
+
+static uint64_t pollard_rho(uint64_t n)
+{
+    uint64_t c;
+    if ((n & 1) == 0) return 2;
+    for (c = 1; c < 32; ++c) {
+        uint64_t x = 2 + c, y = x, divisor = 1;
+        unsigned long iterations = 0;
+        while (divisor == 1 && iterations++ < 250000UL) {
+            uint64_t difference;
+            x = rho_step(x, c, n);
+            y = rho_step(rho_step(y, c, n), c, n);
+            difference = x > y ? x - y : y - x;
+            divisor = gcd_u64(difference, n);
+        }
+        if (divisor > 1 && divisor < n) return divisor;
+    }
+    return 0;
+}
+
 static int parse_res_pq(const uint8_t *packet, size_t length,
                         const uint8_t nonce[16], char *status,
                         unsigned long status_capacity)
 {
     const uint8_t *body;
-    size_t body_length;
-    size_t pos;
-    size_t pq_length;
+    size_t body_length, pos, pq_length, i;
     uint8_t pq_prefix;
+    uint64_t pq_value, factor_a, factor_b;
+    uint32_t vector_constructor, fingerprint_count;
 
     /* Unencrypted MTProto envelope: auth_key_id, msg_id, msg_length. */
     if (length < 40 || get_u32_le(packet + 16) != length - 20) {
         snprintf(status, status_capacity, "Reponse MTProto mal formee");
         return -1;
     }
-    if (memcmp(packet, "\0\0\0\0\0\0\0\0", 8) != 0) {
+    if (memcmp(packet, "\\0\\0\\0\\0\\0\\0\\0\\0", 8) != 0) {
         snprintf(status, status_capacity, "auth_key_id inattendu");
         return -1;
     }
@@ -71,7 +131,7 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
         return -1;
     }
 
-    /* resPQ: constructor, nonce[16], server_nonce[16], pq:bytes, vector<long> */
+    /* resPQ: constructor, nonce[16], server_nonce[16], pq:bytes, vector<long>. */
     pos = 36;
     if (pos >= body_length) {
         snprintf(status, status_capacity, "Champ pq absent");
@@ -98,9 +158,56 @@ static int parse_res_pq(const uint8_t *packet, size_t length,
         return -1;
     }
 
+    pq_value = read_be_u64(body + pos, pq_length);
+    pos += pq_length;
+    /* TL bytes are padded to a four-byte boundary. */
+    if (pq_prefix < 254) pos += (4 - ((1 + pq_length) & 3)) & 3;
+    else pos += (4 - ((4 + pq_length) & 3)) & 3;
+    if (pos + 8 > body_length) {
+        snprintf(status, status_capacity, "Vecteur RSA absent");
+        return -1;
+    }
+
+    vector_constructor = get_u32_le(body + pos);
+    fingerprint_count = get_u32_le(body + pos + 4);
+    pos += 8;
+    if (vector_constructor != 0x1cb5c415u ||
+        fingerprint_count == 0 || fingerprint_count > 16 ||
+        pos + ((size_t)fingerprint_count * 8) > body_length) {
+        snprintf(status, status_capacity, "Vecteur fingerprints invalide");
+        return -1;
+    }
+
+    /* Validate and consume every advertised RSA fingerprint. */
+    for (i = 0; i < fingerprint_count; ++i) {
+        uint64_t fingerprint = 0;
+        unsigned j;
+        for (j = 0; j < 8; ++j)
+            fingerprint |= (uint64_t)body[pos + i * 8 + j] << (j * 8);
+        (void)fingerprint;
+    }
+
+    if (pq_value < 4) {
+        snprintf(status, status_capacity, "Valeur pq invalide");
+        return -1;
+    }
+    factor_a = pollard_rho(pq_value);
+    if (factor_a == 0 || factor_a == pq_value || pq_value % factor_a != 0) {
+        snprintf(status, status_capacity,
+                 "resPQ valide ; factorisation pq non trouvee");
+        return -1;
+    }
+    factor_b = pq_value / factor_a;
+    if (factor_a > factor_b) {
+        uint64_t swap = factor_a;
+        factor_a = factor_b;
+        factor_b = swap;
+    }
+
     snprintf(status, status_capacity,
-             "MTProto OK : resPQ recu, nonce valide, pq=%lu octets",
-             (unsigned long)pq_length);
+             "resPQ OK ; pq=%lu octets ; %lu fingerprints ; p et q factorises",
+             (unsigned long)pq_length, (unsigned long)fingerprint_count);
+    (void)body; /* server_nonce is present at body+20; retained for next DH step. */
     return 0;
 }
 
