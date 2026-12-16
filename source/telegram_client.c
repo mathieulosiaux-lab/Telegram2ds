@@ -1,5 +1,4 @@
 #include <3ds.h>
-#include <3ds/services/sslc.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -8,60 +7,87 @@
 #include <string.h>
 #include <stdio.h>
 
+#include <mbedtls/ssl.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/x509_crt.h>
+#include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+
 #include "telegram_client.h"
+#include "ca_bundle.h"
 
 #define SOC_BUFFER_SIZE (1 * 1024 * 1024)
 
-static u32 soc_buffer[SOC_BUFFER_SIZE / sizeof(u32)]
-    __attribute__((aligned(0x1000)));
+static u32 soc_buffer[SOC_BUFFER_SIZE / sizeof(u32)] __attribute__((aligned(0x1000)));
 static int soc_initialized = 0;
-static int sslc_initialized = 0;
 static char status_text[160] = "Reseau : pas encore teste";
 
-static void set_tls_error(const char *stage, Result result, int internal)
+static int socket_send(void *ctx, const unsigned char *buf, size_t len)
 {
-    snprintf(status_text, sizeof(status_text),
-             "%s (Result=0x%08lX, interne=%d)",
-             stage, (unsigned long)result, internal);
+    int fd = *(int *)ctx;
+    int n = send(fd, buf, len, 0);
+    return n >= 0 ? n : MBEDTLS_ERR_NET_SEND_FAILED;
+}
+
+static int socket_recv(void *ctx, unsigned char *buf, size_t len)
+{
+    int fd = *(int *)ctx;
+    int n = recv(fd, buf, len, 0);
+    if (n > 0) return n;
+    if (n == 0) return MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+    return MBEDTLS_ERR_NET_RECV_FAILED;
+}
+
+static void set_mbedtls_error(const char *stage, int error)
+{
+    char detail[80];
+    mbedtls_strerror(error, detail, sizeof(detail));
+    snprintf(status_text, sizeof(status_text), "%s: %s (%d)", stage, detail, error);
 }
 
 tg_status_t tg_client_init(void)
 {
     struct hostent *host;
     struct sockaddr_in address;
-    sslcContext tls_context;
-    u32 root_chain = 0;
     int sock = -1;
-    int tls_internal = 0;
-    int roots_added = 0;
-    Result result;
+    int ret;
     tg_status_t status = TG_STATUS_TLS_HANDSHAKE_FAILED;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context ctr_drbg;
+    mbedtls_x509_crt cacert;
+    const char *pers = "Telegram2DS";
 
-    memset(&tls_context, 0, sizeof(tls_context));
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&ctr_drbg);
+    mbedtls_x509_crt_init(&cacert);
 
-    if (!soc_initialized)
-    {
-        result = socInit(soc_buffer, sizeof(soc_buffer));
-        if (R_FAILED(result))
-        {
-            set_tls_error("Initialisation Wi-Fi impossible", result, 0);
-            return TG_STATUS_NETWORK_INIT_FAILED;
+    if (!soc_initialized) {
+        Result r = socInit(soc_buffer, sizeof(soc_buffer));
+        if (R_FAILED(r)) {
+            snprintf(status_text, sizeof(status_text), "Initialisation Wi-Fi impossible: 0x%08lX", (unsigned long)r);
+            status = TG_STATUS_NETWORK_INIT_FAILED;
+            goto cleanup;
         }
         soc_initialized = 1;
     }
 
     host = gethostbyname("telegram.org");
-    if (host == NULL || host->h_addr_list == NULL || host->h_addr_list[0] == NULL)
-    {
+    if (!host || !host->h_addr_list || !host->h_addr_list[0]) {
         strcpy(status_text, "DNS telegram.org inaccessible");
-        return TG_STATUS_DNS_FAILED;
+        status = TG_STATUS_DNS_FAILED;
+        goto cleanup;
     }
 
     sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0)
-    {
+    if (sock < 0) {
         strcpy(status_text, "Creation socket impossible");
-        return TG_STATUS_TCP_FAILED;
+        status = TG_STATUS_TCP_FAILED;
+        goto cleanup;
     }
 
     memset(&address, 0, sizeof(address));
@@ -69,99 +95,88 @@ tg_status_t tg_client_init(void)
     address.sin_port = htons(443);
     memcpy(&address.sin_addr, host->h_addr_list[0], sizeof(address.sin_addr));
 
-    if (connect(sock, (struct sockaddr *)&address, sizeof(address)) < 0)
-    {
+    if (connect(sock, (struct sockaddr *)&address, sizeof(address)) < 0) {
         strcpy(status_text, "Connexion TCP a telegram.org refusee");
         status = TG_STATUS_TCP_FAILED;
         goto cleanup;
     }
 
-    if (!sslc_initialized)
-    {
-        result = sslcInit(0);
-        if (R_FAILED(result))
-        {
-            set_tls_error("Initialisation du service TLS impossible", result, 0);
-            status = TG_STATUS_TLS_INIT_FAILED;
-            goto cleanup;
-        }
-        sslc_initialized = 1;
-    }
-
-    result = sslcCreateRootCertChain(&root_chain);
-    if (R_FAILED(result))
-    {
-        set_tls_error("Creation du magasin de certificats impossible", result, 0);
-        status = TG_STATUS_TLS_CERT_FAILED;
-        goto cleanup;
-    }
-
-    /*
-     * Console root certificates vary by system version. Try each known
-     * built-in root independently; do not fail just because one is absent.
-     * Certificate verification remains enabled.
-     */
-    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_DigiCert_EV, NULL))) roots_added++;
-    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_COMODO, NULL))) roots_added++;
-    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_USERTrust, NULL))) roots_added++;
-    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_CyberTrust, NULL))) roots_added++;
-    if (R_SUCCEEDED(sslcRootCertChainAddDefaultCert(root_chain, SSLC_DefaultRootCert_AddTrust_External_CA, NULL))) roots_added++;
-
-    if (roots_added == 0)
-    {
-        strcpy(status_text, "Aucun certificat racine compatible sur la console");
-        status = TG_STATUS_TLS_CERT_FAILED;
-        goto cleanup;
-    }
-
-    result = sslcCreateContext(&tls_context, sock, SSLCOPT_Default, "telegram.org");
-    if (R_FAILED(result))
-    {
-        set_tls_error("Creation du contexte TLS impossible", result, 0);
+    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+                                (const unsigned char *)pers, strlen(pers));
+    if (ret != 0) {
+        set_mbedtls_error("Initialisation aleatoire", ret);
         status = TG_STATUS_TLS_INIT_FAILED;
         goto cleanup;
     }
 
-    result = sslcContextSetRootCertChain(&tls_context, root_chain);
-    if (R_FAILED(result))
-    {
-        set_tls_error("Configuration des certificats TLS impossible", result, 0);
+    ret = mbedtls_x509_crt_parse(&cacert, telegram2ds_ca_bundle, sizeof(telegram2ds_ca_bundle));
+    if (ret < 0) {
+        set_mbedtls_error("Chargement des certificats racines", ret);
         status = TG_STATUS_TLS_CERT_FAILED;
-        goto cleanup_tls_context;
+        goto cleanup;
     }
 
-    result = sslcStartConnection(&tls_context, &tls_internal, NULL);
-    if (R_FAILED(result))
-    {
-        set_tls_error("Negociation TLS refusee", result, tls_internal);
+    ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+                                      MBEDTLS_SSL_TRANSPORT_STREAM,
+                                      MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) {
+        set_mbedtls_error("Configuration TLS", ret);
+        status = TG_STATUS_TLS_INIT_FAILED;
+        goto cleanup;
+    }
+
+    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&conf, &cacert, NULL);
+    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
+
+    ret = mbedtls_ssl_setup(&ssl, &conf);
+    if (ret != 0) {
+        set_mbedtls_error("Preparation TLS", ret);
+        status = TG_STATUS_TLS_INIT_FAILED;
+        goto cleanup;
+    }
+
+    ret = mbedtls_ssl_set_hostname(&ssl, "telegram.org");
+    if (ret != 0) {
+        set_mbedtls_error("Verification du nom serveur", ret);
+        status = TG_STATUS_TLS_INIT_FAILED;
+        goto cleanup;
+    }
+
+    mbedtls_ssl_set_bio(&ssl, &sock, socket_send, socket_recv, NULL);
+    do {
+        ret = mbedtls_ssl_handshake(&ssl);
+    } while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
+
+    if (ret != 0) {
+        set_mbedtls_error("Negociation TLS mbedTLS refusee", ret);
         status = TG_STATUS_TLS_HANDSHAKE_FAILED;
-        goto cleanup_tls_context;
+        goto cleanup;
     }
 
-    strcpy(status_text, "TLS OK : certificat serveur accepte");
+    if (mbedtls_ssl_get_verify_result(&ssl) != 0) {
+        unsigned int flags = mbedtls_ssl_get_verify_result(&ssl);
+        snprintf(status_text, sizeof(status_text), "Certificat serveur refuse (flags=0x%X)", flags);
+        status = TG_STATUS_TLS_CERT_FAILED;
+        goto cleanup;
+    }
+
+    strcpy(status_text, "TLS mbedTLS OK : certificat serveur verifie");
     status = TG_STATUS_TLS_READY;
 
-cleanup_tls_context:
-    sslcDestroyContext(&tls_context);
 cleanup:
-    if (root_chain != 0)
-        sslcDestroyRootCertChain(root_chain);
-    if (sock >= 0)
-        close(sock);
-
+    if (sock >= 0) close(sock);
+    mbedtls_x509_crt_free(&cacert);
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
     return status;
 }
 
 void tg_client_shutdown(void)
 {
-    if (sslc_initialized)
-    {
-        sslcExit();
-        sslc_initialized = 0;
-    }
-
-    if (soc_initialized)
-    {
+    if (soc_initialized) {
         socExit();
         soc_initialized = 0;
     }
