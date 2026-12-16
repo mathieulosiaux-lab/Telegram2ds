@@ -112,7 +112,7 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
     const char *personalization = "Telegram2DS req_pq_multi";
     struct sockaddr_in address;
     struct timeval timeout;
-    uint8_t request[48];
+    uint8_t request[40];
     uint8_t response[RESPONSE_CAPACITY];
     uint8_t nonce[16];
     uint64_t message_id;
@@ -142,7 +142,7 @@ int mtproto_req_pq_multi(char *status, unsigned long status_capacity)
     /* auth_key_id remains zero for the initial unencrypted handshake. */
     message_id = ((uint64_t)time(NULL) << 32) & ~((uint64_t)3);
     put_u64_le(request + 8, message_id);
-    put_u32_le(request + 16, 28);
+    put_u32_le(request + 16, 20);
     put_u32_le(request + 20, REQ_PQ_MULTI);
     memcpy(request + 24, nonce, sizeof(nonce));
 
