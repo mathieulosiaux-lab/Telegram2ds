@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "telegram_client.h"
+#include "mtproto_handshake.h"
 
 typedef enum
 {
@@ -92,6 +93,10 @@ int main(int argc, char **argv)
 
         if (screen == LOGIN_PHONE)
         {
+            if (keys & KEY_Y)
+            {
+                mtproto_req_pq_multi(notice, sizeof(notice));
+            }
             if (keys & KEY_A)
                 edit_text("Numero +33123456789", phone_number, sizeof(phone_number), false);
             if (keys & KEY_X)
